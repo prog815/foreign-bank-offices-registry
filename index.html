@@ -350,12 +350,12 @@
              title="Точный поиск: целое число — регистрационный номер представительства; дата ДД.ММ.ГГГГ / год — дата аккредитации; иначе — текстовый поиск по названию, стране, адресу, руководителю.">
     </div>
     <div class="filters">
-      <select id="f-status" aria-label="Фильтр по статусу">
+      <select id="f-status" aria-label="Фильтр по статусу" autocomplete="off">
         <option value="Действующее">Действующие</option>
         <option value="Прекращено">Прекращённые</option>
         <option value="">Все статусы</option>
       </select>
-      <select id="f-country" aria-label="Фильтр по стране">
+      <select id="f-country" aria-label="Фильтр по стране" autocomplete="off">
         <option value="">Любая страна</option>
       </select>
     </div>
@@ -410,7 +410,7 @@
         <a href="https://t.me/AlekseyEnin" target="_blank" rel="me noopener">Telegram</a> ·
         <a href="https://max.ru/channel_prog815" target="_blank" rel="me noopener">MAX</a> ·
         <a href="https://www.linkedin.com/in/eavprog/" target="_blank" rel="me noopener">LinkedIn</a> ·
-        <a href="https://x.com/EninAveksey" target="_blank" rel="me noopener">X</a>
+        <a href="https://x.com/EninAleksey" target="_blank" rel="me noopener">X</a>
       </div>
     </div>
 
@@ -440,8 +440,6 @@
   var activeDeepLinkCode = null;
   var view = { list: [], shown: 0 };
   var loadingInterval = null;
-  var ALL_STATUS = '';
-  var ALL_COUNTRY = '';
 
   var HUB_DATA = 'https://prog815.github.io/data/foreign_bank_offices/';
 
@@ -527,20 +525,18 @@
     var rawTokens = String(q == null ? '' : q).trim().split(/\s+/).filter(Boolean);
     return rawTokens.map(function(raw){
       var t = String(raw || '').trim();
-      // Точный рег. номер: целое число
+      // Точный рег. номер: целое число от 1 до 3 цифр
       if(/^\d{1,3}$/.test(t)){
-        // Убедимся, что это существующий рег. номер
         for(var i=0; i<DATA.length; i++){
           if(DATA[i].regNum === t) return { mode: 'reg', value: t };
         }
       }
       // Полная дата ДД.ММ.ГГГГ
       if(/^\d{2}\.\d{2}\.\d{4}$/.test(t)) return { mode: 'date_full', value: t };
-      // Год 1900-2100
+      // Год 1900-2100 (и не совпадает с существующим рег. номером)
       if(/^\d{4}$/.test(t)){
         var y = parseInt(t, 10);
         if(y >= 1900 && y <= 2100){
-          // только если это не совпадает с существующим рег. номером
           var isReg = false;
           for(var j=0; j<DATA.length; j++){
             if(DATA[j].regNum === t){ isReg = true; break; }
@@ -550,10 +546,6 @@
       }
       return { mode: 'text', value: normName(t) };
     });
-  }
-
-  function isPureId(parsed){
-    return parsed.length === 1 && (parsed[0].mode === 'reg' || parsed[0].mode === 'date_full');
   }
 
   function recordBlob(r){
@@ -694,6 +686,10 @@
       populateCountryFilter();
       updateStatusFilterCounts();
 
+      // Защита от кэша формы браузера — принудительный сброс
+      els.statusFilter.selectedIndex = 0;   // «Действующие» — первая опция
+      els.countryFilter.selectedIndex = 0;  // «Любая страна» — первая опция
+
       if(META){
         ACT_DATE = formatDate(META.actualization_date || '—') || '—';
         var n = Number(META.records_count || DATA.length);
@@ -758,8 +754,12 @@
       view.list = DATA.filter(function(r){ return r.id === activeDeepLinkCode; });
     } else {
       var parsed = parseQuery(els.q.value);
+      // Чистый ID-запрос (рег. номер / дата / год) обходит фильтры
+      var isPureQuery = parsed.length === 1 &&
+        (parsed[0].mode === 'reg' || parsed[0].mode === 'date_full' || parsed[0].mode === 'year');
+
       view.list = DATA.filter(function(r){
-        if(!passesFilters(r)) return false;
+        if(!isPureQuery && !passesFilters(r)) return false;
         return recordMatches(r, parsed);
       });
     }
@@ -791,21 +791,21 @@
 
   function noResultHTML(){
     var parsed = parseQuery(els.q.value);
-    var pureId = isPureId(parsed);
+    var pureReg = parsed.length === 1 && parsed[0].mode === 'reg';
+    var pureDate = parsed.length === 1 && (parsed[0].mode === 'date_full' || parsed[0].mode === 'year');
     var msg = 'Не найдено в реестре на ' + esc(ACT_DATE) + '.';
 
-    if(pureId && parsed[0].mode === 'reg'){
+    if(pureReg){
       msg += '<br>Запрос «' + esc(parsed[0].value) + '» похож на регистрационный номер представительства.';
       msg += '<br>Возможно, представительство с таким номером не аккредитовано или номер указан неверно.';
-    } else if(pureId && parsed[0].mode === 'date_full'){
+    } else if(pureDate){
       msg += '<br>Ни одно представительство не аккредитовано в эту дату. Попробуйте другую дату или измените запрос.';
     } else {
       msg += '<br>Попробуйте изменить запрос: регистрационный номер, название банка, страна или дата аккредитации.';
     }
 
-    // Если активны фильтры — предложить сбросить
     var hasFilters = (els.statusFilter.value !== 'Действующее') || (els.countryFilter.value !== '');
-    if(hasFilters){
+    if(hasFilters && !pureReg && !pureDate){
       msg += '<div style="margin-top:12px">' +
         '<button class="action-btn" onclick="document.getElementById(\'f-status\').value=\'Действующее\';document.getElementById(\'f-country\').value=\'\';document.dispatchEvent(new CustomEvent(\'filters-reset\'))">Показать все статусы и страны</button>' +
         '</div>';
@@ -994,8 +994,8 @@
 
   function clearAllAction(){
     els.q.value = '';
-    els.statusFilter.value = 'Действующее';
-    els.countryFilter.value = '';
+    els.statusFilter.selectedIndex = 0;  // «Действующие»
+    els.countryFilter.selectedIndex = 0; // «Любая страна»
     activeDeepLinkCode = null;
     clearCodeFromUrl();
     runSearch();
